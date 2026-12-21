@@ -242,7 +242,7 @@ function makePlan(word,take){
 const curves={};
 const curve=k=>curves[k]||(curves[k]=(()=>{const a=new Float32Array(1024);for(let i=0;i<1024;i++){const x=i/512-1;a[i]=Math.tanh(x*k)/Math.tanh(k)}return a})());
 function makeIR(oc,p){
-  const src=slices[p.irSlice].d,sr=clip.sr,len=Math.floor(sr*.9),b=oc.createBuffer(2,len,sr);
+  const src=slices[p.irSlice].d,sr=oc.sampleRate,len=Math.floor(sr*.9),b=oc.createBuffer(2,len,sr);
   for(let c=0;c<2;c++){const o=b.getChannelData(c);for(let i=0;i<len;i++)o[i]=src[(i*13+c*977)%src.length]*Math.exp(-3.5*i/len)*.5}
   return b;
 }
@@ -345,7 +345,7 @@ async function make(){
     const M=plan.M;$('#info').textContent=Math.round(M.bpm)+' BPM · '+Math.round(M.swing*100)+'% swing · '+(M.trap?'half-time':'boom-bap')+' feel · '+slices.length+' slices';
     $('#play').disabled=$('#again').disabled=false;$('#save').disabled=!(dl);
     play();
-  }catch(e){say('Something went wrong building that beat. Try another word or a different clip.',true)}
+  }catch(e){console.error(e);say('Something went wrong building that beat ('+(e&&e.message?e.message.slice(0,80):'unknown')+'). Try another word or a different clip.',true)}
   busy=false;$('#make').disabled=false;$('#make').textContent='Make beat';
 }
 $('#vibe').onsubmit=e=>{e.preventDefault();takeN=0;make()};
