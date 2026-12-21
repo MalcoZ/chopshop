@@ -221,7 +221,7 @@ function makePlan(word,take){
   const baseF=(M.trap?41:55),sr=clip.sr;
   const add=o=>ev.push({gain:1,hold:.2,rel:.06,send:0,pan:0,rate:1,ft:'lowpass',ff:18000,...o});
   [A,B].forEach((P,bi)=>{
-    const T=s=>(bi*16+s)*step+(s%2?M.swing*step:0)+(R()-.5)*.006;
+    const T=s=>Math.max(0,(bi*16+s)*step+(s%2?M.swing*step:0)+(R()-.5)*.006);
     P.k.forEach(s=>add({role:'kick',t:T(s),slice:ro.kick,rate:.62-.12*M.dark,ff:300,sat:2.5,hold:.18,rel:.06}));
     P.s.forEach(s=>add({role:'snare',t:T(s),slice:ro.snare,ft:'highpass',ff:320,gain:s==15?.35:.85,send:.2+.2*(1-M.energy),hold:.2,rel:.05}));
     P.h.forEach((v,s)=>{if(v)add({role:'hat',t:T(s),slice:ro.hat,rate:1.7+R()*.2,ft:'highpass',ff:7000,gain:v*.32,hold:.04,rel:.012,pan:s%2?.3:-.3})});
