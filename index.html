@@ -126,7 +126,7 @@ h2 b{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;ba
   <button class="btn ghost" id="again" disabled>Another take</button>
   <button class="btn ghost" id="save" disabled hidden>Save mp3</button>
 </div>
-<p id="info">Beats use only slices of your recording, pitched, filtered and edited. (v10)</p>
+<p id="info">Beats use only slices of your recording, pitched, filtered and edited. (v11)</p>
 </section>
 </main>
 
@@ -219,8 +219,8 @@ function chop(clip,sens=50){
     const s=b[i],e=b[i+1],seg=data.slice(s,e),n=seg.length;
     for(let k=0;k<Math.min(16,n>>1);k++)seg[k]*=k/16;
     for(let k=0;k<Math.min(256,n>>1);k++)seg[n-1-k]*=k/256;
-    let sum=0,z=0;for(let k=0;k<n;k++){sum+=seg[k]*seg[k];if(k&&(seg[k]>0)!==(seg[k-1]>0))z++}
-    out.push({d:seg,rms:Math.sqrt(sum/n),zcr:z/n,dur:n/sr,start:s});
+    let sum=0,z=0,hs=0;for(let k=0;k<n;k++){sum+=seg[k]*seg[k];if(k){const dd=seg[k]-seg[k-1];hs+=dd*dd;if((seg[k]>0)!==(seg[k-1]>0))z++}}
+    out.push({d:seg,rms:Math.sqrt(sum/n),zcr:z/n,hf:hs/(sum+1e-9),dur:n/sr,start:s});   // hf: share of high-frequency energy
   }
   return out;
 }
@@ -235,15 +235,15 @@ function detectF0(x,sr){
   return best>.5?sr/bl:null;
 }
 function roles(sl){
-  const rm=Math.max(...sl.map(s=>s.rms))||1,zm=Math.max(...sl.map(s=>s.zcr))||1,used=new Set();
+  const hv=s=>s.hf??s.zcr,rm=Math.max(...sl.map(s=>s.rms))||1,zm=Math.max(...sl.map(s=>s.zcr))||1,hm=Math.max(...sl.map(hv))||1,used=new Set();
   const pick=(score,ok=()=>true)=>{
     for(const skip of[true,false]){let best=-1,bs=-1e9;
       sl.forEach((s,i)=>{if((skip&&used.has(i))||!ok(s))return;const v=score(s);if(v>bs){bs=v;best=i}});
       if(best>=0){used.add(best);return best}}
     return 0};
-  const kick=pick(s=>s.rms/rm*(1-.7*s.zcr/zm),s=>s.dur>.03);
-  const snare=pick(s=>s.rms/rm*(.5+s.zcr/zm));
-  const hat=pick(s=>s.zcr/zm);
+  const kick=pick(s=>s.rms/rm*(1-.85*hv(s)/hm),s=>s.dur>.03);   // loud and dark: the most low-end heavy piece
+  const snare=pick(s=>s.rms/rm*(.4+hv(s)/hm));                    // loud and bright
+  const hat=pick(s=>hv(s)/hm);                                    // the hissiest piece
   const bass=pick(s=>-s.zcr/zm+s.dur*.5,s=>s.d.length>1500);
   const mel=sl.map((s,i)=>i).filter(i=>i!==hat).sort((a,b)=>sl[b].dur-sl[a].dur).slice(0,4);
   return{kick,snare,hat,bass,mel};
@@ -377,7 +377,20 @@ function makePlan(key,take){
   // ---- hits -> sound events, with the creative edits ----
   const T=s=>Math.max(0,s*step+(s%2?M.swing*step:0)+(R()-.5)*.006);
   const add=o=>ev.push({gain:1,hold:.2,rel:.06,send:0,pan:0,rate:1,ft:'lowpass',ff:18000,...o});
-  const baseF=M.trap?41:55,kr=.62-.12*M.dark;
+  const baseF=M.trap?41:55;
+  // Kick: body tuned down to about 55 Hz with a quick pitch drop, a sub layer an octave lower, and a tiny click of the original attack
+  const kf=detectF0(slices[ro.kick].d.slice(0,2048),clip.sr),kr=kf?Math.max(.22,Math.min(1,55/kf)):.5;
+  const kickEv=(t,g)=>{
+    add({role:'kick',t,slice:ro.kick,rate:kr,dive:2,ff:170,q:1,sat:2.2,gain:g,hold:.2,rel:.07});
+    add({role:'kick',t,slice:ro.kick,rate:kr*.5,ff:90,gain:g*.6,hold:.22,rel:.08});
+    add({role:'kick',t,slice:ro.kick,rate:1.2,ft:'highpass',ff:1800,gain:g*.3,hold:.012,rel:.008});
+  };
+  // Snare: a bright crack, a short mid body, and a tiny flam for snap. Short and dry.
+  const snareEv=(t,g,rev)=>{
+    add({role:'snare',t,slice:ro.snare,rev,rate:1.12,ft:'highpass',ff:1600,gain:g*.8,hold:.09,rel:.035,send:.12});
+    add({role:'snare',t,slice:ro.snare,rev,rate:.92,ft:'bandpass',ff:220,q:.9,gain:g*.55,hold:.07,rel:.03});
+    add({role:'snare',t:t+.011,slice:ro.snare,rate:1.3,ft:'highpass',ff:2500,gain:g*.35,hold:.05,rel:.02,pan:.15});
+  };
   const melNote=(t,m)=>{
     const sl=m.ph!=null?phr[m.ph]:slices[m.slice],rate=2**(m.semi/12);
     const b={role:'mel',slice:m.slice,ph:m.ph,lit:m.ph!=null?litOf(m.ph):undefined,rev:m.rev,rate,ff:1200+(1-M.dark)*5500+M.energy*1500,gain:.6*(1-.25*hk),sat:M.grit>.6?1.5:0,send:.12+.35*(1-M.energy),pan:(R()-.5)*.8,hold:Math.min(sl.dur/rate,step*4),rel:.1};
@@ -401,13 +414,13 @@ function makePlan(key,take){
   hits.forEach(h=>{
     const t=T(h.s);
     if(h.role==='kick'){
-      add({role:'kick',t,slice:ro.kick,rate:kr,ff:300,sat:2.5,hold:.18,rel:.06});
-      if(chance(F.st*.2))add({role:'kick',t:t+step/2,slice:ro.kick,rate:kr,ff:300,sat:2.5,gain:.5,hold:.12,rel:.05});
+      kickEv(t,1);
+      if(chance(F.st*.2))kickEv(t+step/2,.5);
     }else if(h.role==='snare'){
-      add({role:'snare',t,slice:ro.snare,rev:chance(F.rv*.25),ft:'highpass',ff:320,gain:h.v,send:.2+.2*(1-M.energy),hold:.2,rel:.05});
+      snareEv(t,h.v,chance(F.rv*.25));
     }else if(h.role==='hat'){
       const n=chance(F.st*.35)?pick([2,3,4]):1;
-      for(let r=0;r<n;r++)add({role:'hat',t:t+r*step/n,slice:ro.hat,rate:1.7+R()*.2+r*.08,ft:'highpass',ff:7000,gain:h.v*.32*(1+r*.15),hold:kd&&h.v>.75?.11:.04,rel:.012,pan:h.s%2?.3:-.3,crush:chance(F.cr*.5)?pick([5,8]):0});
+      for(let r=0;r<n;r++)add({role:'hat',t:t+r*step/n,slice:ro.hat,rate:2+R()*.25+r*.1,ft:'highpass',ff:8500,q:.8,gain:h.v*.3*(1+r*.15),hold:kd&&h.v>.75?.1:.028,rel:kd&&h.v>.75?.04:.01,pan:h.s%2?.3:-.3,crush:chance(F.cr*.5)?pick([5,8]):0});
     }else if(h.role==='bass'){
       const sl=slices[ro.bass],L=Math.min(1/baseF,sl.dur*.9),ls=Math.max(0,sl.dur/2-L/2),rate=2**(h.semi/12);
       const bh=kd==='dub'?5:kd==='dnb'?2.5:kd?1.4:M.trap?6:3;
@@ -426,7 +439,7 @@ function makePlan(key,take){
   }
   // end-of-loop moves
   if(chance(F.ts))add({role:'mel',t:T(N-3),slice:pick(ro.mel),rate:1,glide:.08,hold:step*3,rel:.05,gain:.6,ff:8000,send:.2});
-  if(chance(F.st*.5))for(let i=0;i<8;i++)add({role:'snare',t:T(N-4)+i*step/2,slice:ro.snare,rate:1+i*.04,ft:'highpass',ff:320,gain:.35+i*.07,hold:.1,rel:.03,send:.2});
+  if(chance(F.st*.5))for(let i=0;i<8;i++)snareEv(T(N-4)+i*step/2,.35+i*.07,false);
   if(chance(F.rv))add({role:'mel',t:T(N-3),slice:pick(ro.mel),rev:true,rate:1,ff:6000,gain:.5,hold:step*3,rel:.1,send:.4});
   return{ev,loop,M,ro,step,N,phr,pump:PUMP[key]||0,echoT:ECHO[key]?step*3:0,irSlice:ro.mel[0],lp:Math.round(3500+(1-M.grit)*14000-M.dark*1500)};
 }
@@ -456,7 +469,8 @@ async function render(p){
     const t=Math.max(0,+e.t||0),off=Math.max(0,+e.off||0),hold=Math.max(.01,e.hold);
     src.buffer=e.rev?revOf(s):bufOf(s);src.playbackRate.value=e.rate;
     if(e.glide){src.playbackRate.setValueAtTime(e.rate,t);src.playbackRate.linearRampToValueAtTime(e.glide,t+hold)}
-    const f=oc.createBiquadFilter();f.type=e.ft;f.frequency.value=e.ff;
+    if(e.dive){src.playbackRate.setValueAtTime(e.rate*e.dive,t);src.playbackRate.exponentialRampToValueAtTime(e.rate,t+.06)}   // kick pitch drop
+    const f=oc.createBiquadFilter();f.type=e.ft;f.frequency.value=e.ff;if(e.q)f.Q.value=e.q;
     if(e.sweep){f.frequency.setValueAtTime(e.ff,t);f.frequency.exponentialRampToValueAtTime(e.sweep,t+hold+e.rel)}
     if(e.wob){f.frequency.setValueAtTime(150,t);let tt=t;for(let i=0;tt<t+hold&&i<48;i++){tt+=e.wob;f.frequency.linearRampToValueAtTime(i%2?150:1600,tt)}}
     const g=oc.createGain();
@@ -472,7 +486,7 @@ async function render(p){
     src.start(t,off);src.stop(t+hold+e.rel*6+.05);
   }
   if(p.pump>0){
-    const ks=p.ev.filter(e=>e.role==='kick').map(e=>e.t).sort((a,b)=>a-b);pump.gain.setValueAtTime(1,0);
+    const ks=[...new Set(p.ev.filter(e=>e.role==='kick').map(e=>e.t))].sort((a,b)=>a-b);pump.gain.setValueAtTime(1,0);
     ks.forEach((t,i)=>{const rl=Math.min(.2,(ks[i+1]===undefined?1:ks[i+1]-t)-.01);if(rl<.03)return;pump.gain.setValueAtTime(1-p.pump,t);pump.gain.linearRampToValueAtTime(1,t+rl)});
   }
   const r=await oc.startRendering(),out=oc.createBuffer(2,len,sr);
