@@ -121,7 +121,7 @@ h2 b{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;ba
   <button class="btn ghost" id="again" disabled>Another take</button>
   <button class="btn ghost" id="save" disabled hidden>Save mp3</button>
 </div>
-<p id="info">Beats use only slices of your recording, pitched and filtered.</p>
+<p id="info">Beats use only slices of your recording, pitched and filtered. (v4)</p>
 </section>
 </main>
 
@@ -257,15 +257,15 @@ async function render(p){
     const s=slices[e.slice],src=oc.createBufferSource();
     src.buffer=e.rev?revOf(s):bufOf(s);src.playbackRate.value=e.rate;
     const f=oc.createBiquadFilter();f.type=e.ft;f.frequency.value=e.ff;
-    const g=oc.createGain(),t=e.t;
-    g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(e.gain,t+.004);g.gain.setTargetAtTime(0,t+e.hold,e.rel);
+    const g=oc.createGain(),t=Math.max(0,+e.t||0),off=Math.max(0,+e.off||0);
+    g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(e.gain,t+.004);g.gain.setTargetAtTime(0,t+Math.max(.01,e.hold),e.rel);
     src.connect(f);let n=f;
     if(e.sat){const w=oc.createWaveShaper();w.curve=curve(e.sat);f.connect(w);n=w}
     n.connect(g);
     const pn=oc.createStereoPanner();pn.pan.value=e.pan;g.connect(pn);pn.connect(master);
     if(e.send){const sg=oc.createGain();sg.gain.value=e.send;g.connect(sg);sg.connect(verb)}
     if(e.loop){src.loop=true;src.loopStart=e.ls;src.loopEnd=e.le}
-    src.start(t,e.off||0);src.stop(t+e.hold+e.rel*6+.05);
+    src.start(t,off);src.stop(t+Math.max(.01,e.hold)+e.rel*6+.05);
   }
   const r=await oc.startRendering(),out=oc.createBuffer(2,len,sr);
   for(let c=0;c<2;c++){const i=r.getChannelData(c),o=out.getChannelData(c);for(let k=0;k<len;k++)o[k]=i[k]+(k<tail?i[len+k]:0)}
