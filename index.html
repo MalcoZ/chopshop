@@ -63,9 +63,12 @@ h2 b{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;ba
 .sens{display:flex;align-items:center;gap:10px;margin-top:14px;font-size:14px}
 .sens label{font-weight:700}
 .sens .end{color:var(--dim);font-size:13px}
-.sens input{flex:1;min-width:0;accent-color:var(--hot);height:32px}
+.slw{flex:1;min-width:0}
+.sens input{display:block;width:100%;min-width:0;accent-color:var(--hot);height:32px;margin:0}
 .sens input:disabled{opacity:.4}
-.sens output{font-family:var(--mono);font-size:13px;min-width:5.5ch;text-align:right}
+.sens output{font-family:var(--mono);font-size:13px;min-width:9ch;text-align:right}
+.zones{display:grid;grid-template-columns:70fr 30fr;font-size:12px;color:var(--dim);margin-top:-2px}
+.zones span:last-child{border-left:1px solid var(--line);padding-left:6px;color:var(--hot)}
 #msg{min-height:20px;margin:10px 2px 0;font-size:14px;color:var(--dim)}
 #msg.warn{color:var(--lit)}
 </style>
@@ -79,7 +82,7 @@ h2 b{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;ba
     </div>
   </div>
   <div class="wavebox" id="drop"><canvas id="wave"></canvas><div class="hint" id="hint">Tap record, make a noise, tap again. Or drop a clip here.</div></div>
-  <div class="sens"><label for="sens">Slices</label><span class="end">fewer</span><input type="range" id="sens" min="0" max="100" value="50" disabled aria-describedby="nsl"><span class="end">more</span><output id="nsl" for="sens">none yet</output></div>
+  <div class="sens"><label for="sens">Slices</label><div class="slw"><input type="range" id="sens" min="0" max="100" value="50" disabled aria-describedby="nsl"><div class="zones" aria-hidden="true"><span>fewer … more slices</span><span>grains</span></div></div><output id="nsl" for="sens">none yet</output></div>
   <p id="msg" role="status" aria-live="polite"></p>
 </div>
 </section>
@@ -126,7 +129,7 @@ h2 b{display:grid;place-items:center;width:22px;height:22px;border-radius:50%;ba
   <button class="btn ghost" id="again" disabled>Another take</button>
   <button class="btn ghost" id="save" disabled hidden>Save mp3</button>
 </div>
-<p id="info">Beats use only slices of your recording, pitched, filtered and edited. (v11)</p>
+<p id="info">Beats use only slices of your recording, pitched, filtered and edited. (v12)</p>
 </section>
 </main>
 
@@ -138,6 +141,9 @@ const getAC=()=>ac||(ac=new(window.AudioContext||window.webkitAudioContext)());
 const hash=s=>{let h=2166136261;for(const c of s){h^=c.charCodeAt(0);h=Math.imul(h,16777619)}return h>>>0};
 const rng=a=>()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
 const say=(t,warn)=>{const m=$('#msg');m.textContent=t;m.className=warn?'warn':''};
+// slider: 0 to 70 cuts the clip into 4 to 16 slices at its transients; 70 to 100 turns it into grains, 120 ms down to 12 ms
+const nslText=()=>sens>70?Math.round((.12-.108*(sens-70)/30)*1000)+' ms grains':slices.length+' slices';
+const grainAmt=()=>Math.max(0,(sens-70)/30);
 
 /* ---------- styles ---------- */
 // fx: st stutter, rv reverse, ts tape stop, gr grain clouds, ga gate chops, cr bit crush, mi micro scrub, br broken pattern, sw filter sweeps
@@ -202,7 +208,7 @@ function chop(clip,sens=50){
     for(let k=0;k<64&&q>1;k++,q--)if((data[q]>0)!==(data[q-1]>0))break;
     return q};
   // sensitivity 0..100: low = only big hits and few slices, high = every small bump and up to 16 slices
-  const tt=sens/100,thr=2-1.85*tt,cap=Math.round(3+12*tt),gap=Math.floor((.16-.11*tt)*sr/hop);let cuts=[];
+  const tt=Math.min(1,sens/70),thr=2-1.85*tt,cap=Math.round(3+12*tt),gap=Math.floor((.16-.11*tt)*sr/hop);let cuts=[];
   for(const f of[thr,thr*.6,thr*.35]){   // log loudness jump: .8 is about 2.2x louder than just before
     const cand=[];
     for(let h=3;h<nH;h++){if(flux[h]<f)continue;let top=true;for(let k=Math.max(3,h-8);k<=Math.min(nH-1,h+8);k++)if(flux[k]>flux[h]||(flux[k]===flux[h]&&k<h))top=false;if(top)cand.push(h)}
@@ -252,7 +258,7 @@ const bufOf=s=>{if(!s.buf){s.buf=new AudioBuffer({length:s.d.length,sampleRate:c
 const revOf=s=>{if(!s.rev){const r=s.d.slice().reverse();s.rev=new AudioBuffer({length:r.length,sampleRate:clip.sr,numberOfChannels:1});s.rev.copyToChannel(r,0)}return s.rev};
 
 /* ---------- arrangement ---------- */
-function makePlan(key,take){
+function makePlan(key,take,G=0){
   const M=mood(key),F=M.fx,R=rng(hash(key)+take*7919+3),ro=roles(slices);
   const step=60/M.bpm/4,N=M.poly?60:32,loop=step*N,ev=[],hits=[];
   const pick=a=>a[Math.floor(R()*a.length)],chance=p=>R()<p;
@@ -265,6 +271,14 @@ function makePlan(key,take){
     for(let k=0;k<Math.min(1500,n>>1);k++)d[n-1-k]*=k/1500;
     phr.push({d,dur:n/clip.sr,from:a,to:b});return phr.length-1};
   const litOf=id=>{const o=[];for(let i=phr[id].from;i<=phr[id].to;i++)o.push(i);return o};
+  // granular mode (slider past the slice zone): tiny overlapping grains read from your whole recording
+  const gs=.12-.108*G,whole=phr.push({d:clip.data,dur:cd,from:0,to:slices.length-1})-1;
+  const sliceAt=pos=>{let j=0;for(let i=0;i<slices.length;i++)if(slices[i].start/clip.sr<=pos)j=i;return j};
+  const grain=(t,pos,rate,gain,o={})=>{
+    pos=Math.max(0,Math.min(cd-gs*rate-.01,pos));
+    add({role:'grain',t,ph:whole,slice:sliceAt(pos),rate,off:pos,att:gs*.35,hold:gs*.55,rel:gs*.18,ff:o.ff||9000,gain,pan:(R()-.5)*1.2,send:o.send??.25,echo:o.echo||0});
+  };
+  const cloud=(t,pos,n,semi,span,gain)=>{for(let i=0;i<n;i++)grain(t+R()*span,pos+(R()-.5)*.06+i/n*.05,2**((semi+pick([0,0,0,7,12,-12]))/12),gain)};
   const newHit=()=>({semi:shift+pick(scale),slice:pick(ro.mel),rev:chance(F.rv*.5),st:chance(.15*M.energy+F.st*.3)});
   const H=(role,s,o)=>hits.push({role,s,...o});
   const kd=KIND[key],tu=TUNE[key];
@@ -287,6 +301,12 @@ function makePlan(key,take){
     const pr=[0,0,pick([-5,-2,3,5,7]),0];
     const slots=M.trap?[0,3,6,10,12,14]:kd?[0,3,6,10,14]:[0,3,6,8,11,14];
     const keep=slots.slice(0,Math.min(slots.length,3+Math.floor(M.energy*3)));
+    if(G>0){ // grain clouds at the chop spots, plus a texture that scans slowly through the recording
+      const n=Math.round(8+28*G);
+      for(let bi=0;bi<2;bi++)keep.forEach((x,i)=>{let j=i%4;if(bi==1&&i==keep.length-1)j=(j+1)%4;H('cloud',bi*16+x,{pos:slices[run[j]].start/clip.sr,semi:pr[j],n,g:.3})});
+      if(G>.4)for(let s=0;s<32;s+=2)H('cloud',s,{pos:s/32*cd,semi:pick([0,3,5,7,-5]),n:Math.round(3+6*G),g:.16});
+      return;
+    }
     for(let bi=0;bi<2;bi++)keep.forEach((x,i)=>{
       let j=i%4;if(bi==1&&i==keep.length-1)j=(j+1)%4;
       H('mel',bi*16+x,{ph:cp[j],slice:run[j],semi:pr[j],rev:false,st:false});
@@ -425,6 +445,12 @@ function makePlan(key,take){
       const sl=slices[ro.bass],L=Math.min(1/baseF,sl.dur*.9),ls=Math.max(0,sl.dur/2-L/2),rate=2**(h.semi/12);
       const bh=kd==='dub'?5:kd==='dnb'?2.5:kd?1.4:M.trap?6:3;
       add({role:'bass',t,slice:ro.bass,rate,glide:chance(F.ts*.3)?rate*.5:0,ff:200,gain:.9,sat:2,hold:step*bh,rel:.08,loop:true,ls,le:ls+L,off:ls,wob:kd==='dub'?step/2:0});
+    }else if(h.role==='cloud'){
+      cloud(t,h.pos,h.n,h.semi,step*1.5,h.g);
+    }else if(h.role==='note'&&G>0){
+      // granular note: a train of tiny grains of the instrument piece, played at the note's pitch
+      const dur=Math.max(.05,h.len*step*.92),n=Math.min(60,Math.ceil(dur/(gs*.6))),base=slices[phr[ins.id].from].start/clip.sr,rate=ins.rate0*2**(h.semi/12);
+      for(let i=0;i<n;i++)grain(t+i*gs*.6,base+R()*Math.min(.3,phr[ins.id].dur*.5),rate,h.vel*.2,{ff:h.ff,send:h.send||.15,echo:(h.echo||0)*.4});
     }else if(h.role==='note'){
       // a real piece of your recording, tuned and played at the note's pitch
       add({role:'note',t,ph:ins.id,slice:phr[ins.id].from,lit:litOf(ins.id),rate:ins.rate0*2**(h.semi/12),ff:h.ff,gain:h.vel*.7,hold:Math.max(.05,h.len*step*.92),rel:h.rel,att:h.att||.004,sweep:h.sweep||0,echo:h.echo||0,send:h.send||.15,pan:h.pan||0});
@@ -441,14 +467,14 @@ function makePlan(key,take){
   if(chance(F.ts))add({role:'mel',t:T(N-3),slice:pick(ro.mel),rate:1,glide:.08,hold:step*3,rel:.05,gain:.6,ff:8000,send:.2});
   if(chance(F.st*.5))for(let i=0;i<8;i++)snareEv(T(N-4)+i*step/2,.35+i*.07,false);
   if(chance(F.rv))add({role:'mel',t:T(N-3),slice:pick(ro.mel),rev:true,rate:1,ff:6000,gain:.5,hold:step*3,rel:.1,send:.4});
-  return{ev,loop,M,ro,step,N,phr,pump:PUMP[key]||0,echoT:ECHO[key]?step*3:0,irSlice:ro.mel[0],lp:Math.round(3500+(1-M.grit)*14000-M.dark*1500)};
+  return{ev,loop,M,ro,step,N,phr,gs:G>0?gs:0,pump:PUMP[key]||0,echoT:ECHO[key]?step*3:0,irSlice:ro.mel[0],lp:Math.round(3500+(1-M.grit)*14000-M.dark*1500)};
 }
 
 /* ---------- render ---------- */
 const curves={};
 const curve=k=>curves[k]||(curves[k]=(()=>{const a=new Float32Array(1024);for(let i=0;i<1024;i++){const x=i/512-1;a[i]=Math.tanh(x*k)/Math.tanh(k)}return a})());
 const qcurve=l=>curves['q'+l]||(curves['q'+l]=(()=>{const a=new Float32Array(1024);for(let i=0;i<1024;i++){const x=i/512-1;a[i]=Math.round(x*l)/l}return a})());
-const MELODIC=new Set(['mel','bass','hook','word','note','stab']);
+const MELODIC=new Set(['mel','bass','hook','word','note','stab','grain']);
 function makeIR(oc,p){
   const src=slices[p.irSlice].d,sr=oc.sampleRate,len=Math.floor(sr*.9),b=oc.createBuffer(2,len,sr);
   for(let c=0;c<2;c++){const o=b.getChannelData(c);for(let i=0;i<len;i++)o[i]=src[(i*13+c*977)%src.length]*Math.exp(-3.5*i/len)*.5}
@@ -509,7 +535,7 @@ function stop(){
 function frame(){
   if(!playSrc)return;
   const pos=(ac.currentTime-t0)%plan.loop,lit=new Array(16).fill(0);
-  for(const e of plan.ev){const d=(pos-e.t+plan.loop)%plan.loop,span=e.ph!=null?Math.min(.25+plan.phr[e.ph].dur,1.5):.25;
+  for(const e of plan.ev){const d=(pos-e.t+plan.loop)%plan.loop,span=e.role==='grain'?.12:e.ph!=null?Math.min(.25+plan.phr[e.ph].dur,1.5):.25;
     for(const j of(e.lit||[e.slice])){if(d<span&&e.role!=='hat')lit[j]=Math.max(lit[j],1-d/span);else if(d<.08)lit[j]=Math.max(lit[j],.5*(1-d/.08))}}
   document.querySelectorAll('.pad').forEach((p,i)=>p.style.setProperty('--l',lit[i].toFixed(2)));
   const st=Math.floor(pos/plan.step);
@@ -583,8 +609,8 @@ async function make(){
   $('#info').textContent='Chopping…';
   await new Promise(r=>setTimeout(r,40));
   try{
-    plan=makePlan(preset,takeN);loopBuf=await render(plan);buildPads();buildSteps(plan.N,plan.M.poly?5:4);
-    $('#info').textContent=label(preset)+' · '+plan.M.bpm+' BPM · '+slices.length+' slices'+(plan.M.poly?' · polymeter':'');
+    plan=makePlan(preset,takeN,grainAmt());loopBuf=await render(plan);buildPads();buildSteps(plan.N,plan.M.poly?5:4);
+    $('#info').textContent=label(preset)+' · '+plan.M.bpm+' BPM · '+(plan.gs?Math.round(plan.gs*1000)+' ms grains':slices.length+' slices');
     $('#play').disabled=$('#again').disabled=false;$('#save').disabled=!dl;
     play();
   }catch(e){console.error(e);$('#info').textContent='Build failed';say('Something went wrong building that beat ('+(e&&e.message?String(e.message).slice(0,80):'unknown')+'). Try another style or a different clip.',true)}
@@ -600,7 +626,7 @@ async function loadBlob(blob){
     const c=prepare(buf);
     if(!c){say('That clip is too short or too quiet. Try again, a bit closer to the mic.',true);return}
     clip=c;slices=chop(c,sens);plan=null;stop();$('#hint').classList.add('off');chopAnim();buildPads();
-    $('#sens').disabled=false;$('#nsl').textContent=slices.length+' slices';
+    $('#sens').disabled=false;$('#nsl').textContent=nslText();
     $('#play').disabled=$('#again').disabled=$('#save').disabled=true;
     say('Chopped into '+slices.length+' slices.');
     takeN=0;make();
@@ -624,8 +650,8 @@ async function toggleRec(){
 $('#rec').onclick=toggleRec;
 // Slices slider: while dragging, preview the new cut points; on release, rebuild the beat
 const sensEl=$('#sens');
-sensEl.oninput=()=>{if(!clip)return;sens=+sensEl.value;slices=chop(clip,sens);$('#nsl').textContent=slices.length+' slices';drawWave(1)};
-sensEl.onchange=()=>{if(!clip)return;sens=+sensEl.value;slices=chop(clip,sens);plan=null;stop();$('#nsl').textContent=slices.length+' slices';drawWave(1);buildPads();say('Cut into '+slices.length+' slices.');make()};
+sensEl.oninput=()=>{if(!clip)return;sens=+sensEl.value;slices=chop(clip,sens);$('#nsl').textContent=nslText();drawWave(1)};
+sensEl.onchange=()=>{if(!clip)return;sens=+sensEl.value;slices=chop(clip,sens);plan=null;stop();$('#nsl').textContent=nslText();drawWave(1);buildPads();say(sens>70?'Granular mode: the beat reads your recording as tiny grains.':'Cut into '+slices.length+' slices.');make()};
 $('#file').onchange=e=>{const f=e.target.files[0];if(f)loadBlob(f);e.target.value=''};
 const dz=$('#drop');
 dz.ondragover=e=>{e.preventDefault();dz.classList.add('drag')};dz.ondragleave=()=>dz.classList.remove('drag');
